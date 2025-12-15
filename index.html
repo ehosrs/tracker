@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>OSRS Cloud Tracker</title>
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
+
+<style>
+/* --- Global Styles --- */
+body { margin:0; font-family:system-ui,sans-serif; background:#14100a; color:#e6d5a3; padding:20px; }
+h2 { text-align:center; margin-top: 10px; color: #f5da42; text-shadow: 1px 1px 0 #000; }
+
+/* --- LOGIN SCREEN STYLES --- */
+#login-screen {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    min-height: 60vh; gap: 20px;
+}
+.auth-form {
+    background: rgba(28, 22, 14, 0.9); border: 2px solid #4a3d22;
+    padding: 30px; border-radius: 12px; text-align: center;
+}
+.auth-form input { display: block; margin: 10px auto; width: 250px; padding: 10px; }
+.auth-form button { width: 250px; padding: 10px; margin-top: 10px; font-size: 1.1em; }
+#auth-error { color: #ff6b6b; margin-bottom: 10px; min-height: 1.2em; }
+
+/* --- APP CONTAINER (Hidden initially) --- */
+#app-container { display: none; }
+
+/* --- Bookmark Bar --- */
+#bookmark-bar {
+  display: flex; gap: 8px; justify-content: center; margin-bottom: 20px; padding: 12px;
+  background: rgba(28, 22, 14, 0.8); border: 2px solid #4a3d22; border-radius: 8px; flex-wrap: wrap;
+}
+.bookmark-btn {
+  width: 46px; height: 46px; background: #3a3225; border: 3px solid;
+  border-color: #5f523a #1e1911 #1e1911 #5f523a; border-radius: 4px; cursor: pointer;
+  position: relative; display: flex; align-items: center; justify-content: center;
+  font-size: 24px; color: #8a7858; box-shadow: inset 1px 1px 3px rgba(0,0,0,0.5); transition: all 0.1s;
+}
+.bookmark-btn:hover { filter: brightness(1.15); }
+.bookmark-btn:active { background: #2b251b; border-color: #1e1911 #5f523a #5f523a #1e1911; transform: translateY(1px); }
+.bookmark-btn img { width: 85%; height: 85%; object-fit: contain; pointer-events: none; image-rendering: pixelated; }
+.bookmark-btn.empty { opacity: 0.6; }
+.bookmark-btn.empty::after { content: "+"; font-weight: bold; }
+
+/* --- Top Bar & Controls --- */
+#topbar { display:flex; gap:8px; justify-content:center; margin-bottom:10px; flex-wrap:wrap; align-items: center; }
+select, button, input { background:#1c170e; border:1px solid #4a3d22; color:#e6d5a3; border-radius:6px; padding:6px 8px; box-sizing:border-box; }
+button:hover { background: #2f2718; cursor: pointer; }
+
+/* Specific Button Styles */
+button#deleteProfile { color: #ff6b6b; border-color: #7a2e2e; }
+button#resetDailies { color: #4ecdc4; border-color: #2b5e5a; }
+button#logoutBtn { background: #3d0e0e; color: #ffbbbb; border-color: #7a2e2e; }
+#wikiSearch { width: 120px; border-color: #e6d5a3; }
+
+/* --- NEW: Character Info Bar --- */
+#char-info-bar {
+    display: flex; justify-content: center; align-items: center; gap: 10px;
+    margin-bottom: 16px; padding: 8px; background: rgba(40, 32, 22, 0.7);
+    border: 1px solid #4a3d22; border-radius: 6px; font-size: 0.9em;
+}
+#ageDisplay { color: #e6d5a3; font-weight: bold; }
+#setBirthdayBtn { padding: 4px 8px; font-size: 1.1em; }
+
+/* --- Board Columns (4 Columns) --- */
+#board { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; }
+.column { background:rgba(20,16,10,0.95); border:1px solid #4a3d22; border-radius:10px; padding:10px; display:flex; flex-direction:column; min-height: 400px; }
+h3 { text-align: center; border-bottom: 1px solid #4a3d22; padding-bottom: 8px; margin-top: 0; font-size: 1.1em; }
+
+/* --- Goal Items --- */
+.add { display:flex; gap:6px; margin-bottom:8px; }
+.add input { flex:1; }
+ul { list-style:none; padding:0; margin:0; flex:1; min-height:20px; }
+li { background:linear-gradient(#2f2718,#1c170e); border:1px solid #4a3d22; border-radius:8px; padding:6px; margin-bottom:6px; display:grid; grid-template-columns:auto auto 1fr auto auto auto auto; gap:4px; align-items:center; cursor:grab; font-size: 0.95em; }
+li:hover { border-color: #6e5c35; }
+li.completed { opacity:0.45; }
+.goal-text { word-break:break-word; }
+li button { background:none; border:none; color:#c48b5f; cursor:pointer; white-space:nowrap; padding: 2px 4px; }
+li button:hover { color: #fff; }
+li button.daily-btn { color: #444; } 
+li button.daily-btn.active { color: #4ecdc4; text-shadow: 0 0 5px #4ecdc4; } 
+
+/* --- Tooltip --- */
+#notesTooltip { position:fixed; max-width:260px; background:#1c170e; border:1px solid #9d8452; box-shadow: 0 4px 10px rgba(0,0,0,0.8); border-radius:6px; padding:8px; display:none; pointer-events:none; z-index:9999; }
+
+@media (max-width: 1000px) { #board { grid-template-columns: 1fr 1fr; } }
+</style>
+</head>
+<body>
+
+<div id="login-screen">
+    <h2>OSRS Cloud Tracker</h2>
+    <div class="auth-form">
+        <div id="auth-error"></div>
+        <input type="email" id="emailInput" placeholder="Email Address">
+        <input type="password" id="passwordInput" placeholder="Password">
+        <button id="loginBtn">Log In</button>
+        <button id="signupBtn" style="background: #2b251b;">Create Account</button>
+    </div>
+</div>
+
+<div id="app-container">
+    
+    <div id="bookmark-bar"></div>
+
+    <h2>OSRS Goal Tracker</h2>
+
+    <div id="topbar">
+      <select id="profileSelect"></select>
+      <button id="newProfile">New Char</button>
+      <button id="deleteProfile" title="Delete current character">✖</button>
+      <span style="width:15px"></span>
+      <button id="resetDailies" title="Reset all Daily tasks">↻ Dailies</button>
+      <span style="width:15px"></span>
+      <input type="text" id="wikiSearch" placeholder="Wiki Search..." />
+      <span style="width:15px"></span>
+      <button id="logoutBtn">Log Out</button>
+    </div>
+
+    <div id="char-info-bar">
+        <span>Character Age:</span>
+        <span id="ageDisplay">Set creation date →</span>
+        <button id="setBirthdayBtn" title="Set Character Creation Date">📅</button>
+        <input type="datetime-local" id="birthdayInput" style="display:none;">
+    </div>
+
+    <div id="board">
+      <div class="column" data-key="current">
+        <h3>Current Goals</h3>
+        <div class="add"><input type="text" placeholder="New goal" /><button>Add</button></div>
+        <ul></ul>
+      </div>
+      <div class="column" data-key="daily">
+        <h3 style="color:#4ecdc4;">Daily / Runs</h3>
+        <div class="add"><input type="text" placeholder="Herb run, Birdhouse..." /><button>Add</button></div>
+        <ul></ul>
+      </div>
+      <div class="column" data-key="future">
+        <h3>Future Goals</h3>
+        <div class="add"><input type="text" placeholder="New goal" /><button>Add</button></div>
+        <ul></ul>
+      </div>
+      <div class="column" data-key="reminders">
+        <h3>Reminders</h3>
+        <div class="add"><input type="text" placeholder="New reminder" /><button>Add</button></div>
+        <ul></ul>
+      </div>
+    </div>
+
+</div> <div id="notesTooltip"></div>
+
+<script>
+/* ==========================================================================
+   🚨 🚨 🚨 FIREBASE CONFIGURATION - REPLACE WITH YOUR KEYS 🚨 🚨 🚨
+   ========================================================================== */
+const firebaseConfig = {
+  apiKey: "AIzaSyAwZixiEaBoZTf_XzUPOocWjhrfcqZh3gQ",
+  authDomain: "osrs-tracker-online.firebaseapp.com",
+  projectId: "osrs-tracker-online",
+  storageBucket: "osrs-tracker-online.firebasestorage.app",
+  messagingSenderId: "665650232480",
+  appId: "1:665650232480:web:636acf0d8bf8589dc4ddc5",
+  measurementId: "G-TCV3WJDJK4"
+};
+
+// Initialize Firebase
+firebase.initializeApp(firebaseConfig);
+const auth = firebase.auth();
+const db = firebase.firestore();
+
+/* --- APP STATE --- */
+let currentUser = null;
+let currentProfile = null;
+let currentCreationDate = null;
+const BOOKMARK_KEY = 'osrs_bookmarks_cloud'; // Name for cloud bookmark doc
+
+const DEFAULT_BOOKMARKS = [
+  { title: "OSRS Wiki", url: "https://oldschool.runescape.wiki/", img: "https://oldschool.runescape.wiki/images/5/58/Wiki_icon.png" },
+  { title: "Wiki DPS Calc", url: "https://tools.runescape.wiki/osrs-dps/", img: "https://oldschool.runescape.wiki/images/Hitsplat_Damage_block.png" },
+  { title: "GE Tracker", url: "https://www.ge-tracker.com/", img: "https://oldschool.runescape.wiki/images/Coins_10000.png" },
+  { title: "OSRS World Map", url: "https://osrsmap.com/", img: "https://oldschool.runescape.wiki/images/World_map_icon.png" },
+  { title: "OSRS Media/YouTube", url: "https://www.youtube.com/results?search_query=osrs", img: "https://oldschool.runescape.wiki/images/Music_icon.png" },
+  null, null, null, null, null
+];
+
+/* --- DOM ELEMENTS --- */
+const loginScreen = document.getElementById('login-screen');
+const appContainer = document.getElementById('app-container');
+const emailInput = document.getElementById('emailInput');
+const passwordInput = document.getElementById('passwordInput');
+const loginBtn = document.getElementById('loginBtn');
+const signupBtn = document.getElementById('signupBtn');
+const authError = document.getElementById('auth-error');
+const logoutBtn = document.getElementById('logoutBtn');
+
+const profileSelect = document.getElementById('profileSelect');
+const newProfileBtn = document.getElementById('newProfile');
+const delProfileBtn = document.getElementById('deleteProfile');
+const resetDailiesBtn = document.getElementById('resetDailies');
+const wikiInput = document.getElementById('wikiSearch');
+const tooltip = document.getElementById('notesTooltip');
+const bookmarkContainer = document.getElementById('bookmark-bar');
+const ageDisplay = document.getElementById('ageDisplay');
+const setBirthdayBtn = document.getElementById('setBirthdayBtn');
+const birthdayInput = document.getElementById('birthdayInput');
+
+/* ================= AUTHENTICATION LOGIC ================= */
+
+// Listen for auth state changes (user logs in or out)
+auth.onAuthStateChanged(user => {
+    if (user) {
+        // User is signed in.
+        currentUser = user;
+        loginScreen.style.display = 'none';
+        appContainer.style.display = 'block';
+        emailInput.value = ''; passwordInput.value = ''; authError.textContent = '';
+        initializeUserData(); // Load their data
+    } else {
+        // User is signed out.
+        currentUser = null;
+        currentProfile = null;
+        loginScreen.style.display = 'flex';
+        appContainer.style.display = 'none';
+    }
+});
+
+loginBtn.onclick = () => {
+    const email = emailInput.value; const pass = passwordInput.value;
+    auth.signInWithEmailAndPassword(email, pass).catch(err => { authError.textContent = err.message; });
+};
+
+signupBtn.onclick = () => {
+    const email = emailInput.value; const pass = passwordInput.value;
+    auth.createUserWithEmailAndPassword(email, pass).catch(err => { authError.textContent = err.message; });
+};
+
+logoutBtn.onclick = () => {
+    auth.signOut();
+};
+
+/* ================= DATA SYNC LOGIC (CLOUD) ================= */
+
+// Helper to get user's document reference
+function getUserDoc() {
+    return db.collection('users').doc(currentUser.uid);
+}
+
+async function initializeUserData() {
+    await loadBookmarks();
+    await refreshProfiles();
+    attachAddEvents();
+    setInterval(updateAgeDisplay, 60000); // Start age timer
+}
+
+/* --- BOOKMARKS (CLOUD) --- */
+async function loadBookmarks() {
+  bookmarkContainer.innerHTML = 'Loading...';
+  let bookmarks;
+  
+  const doc = await getUserDoc().collection('settings').doc(BOOKMARK_KEY).get();
+
+  if (!doc.exists) {
+    bookmarks = DEFAULT_BOOKMARKS;
+    await getUserDoc().collection('settings').doc(BOOKMARK_KEY).set({ items: bookmarks });
+  } else {
+    bookmarks = doc.data().items;
+    while(bookmarks.length < 10) bookmarks.push(null);
+  }
+  
+  renderBookmarks(bookmarks);
+}
+
+async function saveBookmarks(bookmarks) {
+    await getUserDoc().collection('settings').doc(BOOKMARK_KEY).set({ items: bookmarks });
+    renderBookmarks(bookmarks);
+}
+
+function renderBookmarks(bookmarks) {
+  bookmarkContainer.innerHTML = '';
+  bookmarks.forEach((bm, index) => {
+    const btn = document.createElement('div');
+    btn.className = 'bookmark-btn';
+    if (bm && bm.url) {
+      btn.title = bm.title || bm.url; 
+      if (bm.img) {
+        const img = document.createElement('img'); img.src = bm.img; btn.appendChild(img);
+      } else { btn.textContent = '🔗'; }
+      btn.onclick = () => window.open(bm.url, '_blank');
+    } else {
+      btn.className += ' empty'; btn.title = "Right-click to edit";
+    }
+    btn.oncontextmenu = (e) => { e.preventDefault(); editBookmark(index, bookmarks); };
+    bookmarkContainer.appendChild(btn);
+  });
+}
+
+function editBookmark(index, bookmarks) {
+  const currentUrl = bookmarks[index] ? bookmarks[index].url : '';
+  const currentImg = bookmarks[index] ? bookmarks[index].img : '';
+  const currentTitle = bookmarks[index] ? bookmarks[index].title : '';
+  const newUrl = prompt("Enter URL (leave empty to clear):", currentUrl);
+  if (newUrl === null) return; 
+  if (newUrl.trim() === '') { bookmarks[index] = null; } 
+  else {
+    const newTitle = prompt("Enter Title:", currentTitle) || "Bookmark";
+    const newImg = prompt("Enter Image URL:", currentImg);
+    bookmarks[index] = { title: newTitle, url: newUrl, img: newImg };
+  }
+  saveBookmarks(bookmarks);
+}
+
+/* --- PROFILES & GOALS (CLOUD) --- */
+async function save() {
+  if (!currentProfile || !currentUser) return;
+  const data = { creationDate: currentCreationDate };
+  document.querySelectorAll('.column').forEach(col => {
+    data[col.dataset.key] = [...col.querySelectorAll('li')].map(li => ({
+      text: li.querySelector('.goal-text').textContent,
+      completed: li.classList.contains('completed'),
+      notes: li.dataset.notes || '',
+      isDaily: li.dataset.isDaily === 'true'
+    }));
+  });
+  // Save to Firestore under the specific profile name
+  await getUserDoc().collection('profiles').doc(currentProfile).set(data);
+}
+
+async function load() {
+  document.querySelectorAll('ul').forEach(u => u.innerHTML='Loading...');
+  if (!currentProfile || !currentUser) return;
+
+  const doc = await getUserDoc().collection('profiles').doc(currentProfile).get();
+  
+  document.querySelectorAll('ul').forEach(u => u.innerHTML=''); // Clear loading text
+  
+  if (!doc.exists) return; // Should not happen if profile exists in list
+
+  const data = doc.data();
+  currentCreationDate = data.creationDate || null;
+  updateAgeDisplay();
+  
+  document.querySelectorAll('.column').forEach(col => {
+    (data[col.dataset.key]||[]).forEach(g=>{
+      col.querySelector('ul').appendChild(createGoal(g.text,g.completed,g.notes,g.isDaily));
+    });
+  });
+}
+
+async function refreshProfiles(){
+  profileSelect.innerHTML='<option>Loading...</option>';
+  
+  const snapshot = await getUserDoc().collection('profiles').get();
+  profileSelect.innerHTML=''; // Clear loading
+
+  if(snapshot.empty) { 
+      newProfileBtn.click(); 
+      return; 
+  }
+
+  const profiles = [];
+  snapshot.forEach(doc => {
+      profiles.push(doc.id);
+      const o=document.createElement('option'); o.value=doc.id; o.textContent=doc.id; profileSelect.appendChild(o);
+  });
+
+  if(currentProfile && profiles.includes(currentProfile)){
+      profileSelect.value = currentProfile;
+  } else {
+      profileSelect.value = profiles[0];
+      currentProfile = profileSelect.value;
+      load();
+  }
+}
+
+profileSelect.onchange=()=>{currentProfile=profileSelect.value; load();};
+
+newProfileBtn.onclick=async ()=>{
+  const name=prompt('New Character Name (must be unique):'); if(!name) return;
+  // Create empty profile doc in cloud
+  await getUserDoc().collection('profiles').doc(name).set({});
+  currentProfile=name;
+  await refreshProfiles();
+};
+
+delProfileBtn.onclick=async ()=>{
+    if(!currentProfile) return;
+    if(confirm(`Delete profile "${currentProfile}" from the cloud?`)){
+        await getUserDoc().collection('profiles').doc(currentProfile).delete();
+        currentProfile = null; 
+        await refreshProfiles();
+    }
+};
+
+/* --- AGE / BIRTHDAY LOGIC --- */
+setBirthdayBtn.onclick = () => { birthdayInput.showPicker(); };
+birthdayInput.onchange = (e) => {
+    if(e.target.value) {
+        currentCreationDate = e.target.value;
+        save(); updateAgeDisplay();
+    }
+};
+function updateAgeDisplay() {
+    if(!currentCreationDate) { ageDisplay.textContent = "Set creation date →"; return; }
+    const birth = new Date(currentCreationDate); const now = new Date();
+    let y = now.getFullYear() - birth.getFullYear();
+    let m = now.getMonth() - birth.getMonth();
+    let d = now.getDate() - birth.getDate();
+    let h = now.getHours() - birth.getHours();
+    let min = now.getMinutes() - birth.getMinutes();
+    if (min < 0) { min += 60; h--; }
+    if (h < 0) { h += 24; d--; }
+    if (d < 0) { const prevMonth = new Date(now.getFullYear(), now.getMonth(), 0); d += prevMonth.getDate(); m--; }
+    if (m < 0) { m += 12; y--; }
+    const parts = [];
+    if (y > 0) parts.push(`${y}y`); if (m > 0) parts.push(`${m}m`); if (d > 0) parts.push(`${d}d`);
+    parts.push(`${min}min`); 
+    ageDisplay.textContent = parts.join(' ');
+}
+
+/* --- WIKI & UI HELPERS --- */
+wikiInput.onkeypress = (e) => {
+  if (e.key === 'Enter' && wikiInput.value.trim()) {
+    window.open(`https://osrs.wiki/w/${wikiInput.value.trim()}`, '_blank'); wikiInput.value = '';
+  }
+};
+
+function createGoal(text, completed, notes, isDaily){
+  const li=document.createElement('li');
+  if(completed) li.classList.add('completed'); if(isDaily) li.dataset.isDaily = 'true';
+  li.draggable=true;
+  li.addEventListener('dragstart',()=>li.classList.add('dragging'));
+  li.addEventListener('dragend',()=>{li.classList.remove('dragging'); save();});
+  li.onmouseenter=(e)=>showTooltip(li,e); li.onmousemove=(e)=>moveTooltip(e); li.onmouseleave=hideTooltip;
+
+  const cb=document.createElement('input'); cb.type='checkbox'; cb.checked=completed;
+  cb.onchange=()=>{li.classList.toggle('completed'); save();};
+
+  const span=document.createElement('span'); span.className='goal-text'; span.textContent=text;
+
+  const dailyBtn=document.createElement('button'); dailyBtn.textContent='↻';
+  dailyBtn.className = isDaily ? 'daily-btn active' : 'daily-btn'; dailyBtn.title = "Toggle Daily";
+  dailyBtn.onclick = () => { const s = li.dataset.isDaily === 'true'; li.dataset.isDaily = !s; dailyBtn.className = !s ? 'daily-btn active' : 'daily-btn'; save(); };
+
+  const note=document.createElement('button'); note.textContent='📜';
+  note.onclick=()=>{const n=prompt('Notes:', li.dataset.notes||''); if(n!==null){li.dataset.notes=n; save();}};
+  const edit=document.createElement('button'); edit.textContent='✎';
+  edit.onclick=()=>{const t=prompt('Edit:', span.textContent); if(t){span.textContent=t; save();}};
+  const del=document.createElement('button'); del.textContent='✖';
+  del.onclick=()=>{if(confirm('Delete?')) { li.remove(); save(); }};
+
+  if(notes) li.dataset.notes=notes;
+  const symbol=document.createElement('span'); symbol.textContent='◆'; symbol.style.cursor = 'grab';
+  li.append(symbol, cb, span, dailyBtn, note, edit, del);
+  return li;
+}
+
+resetDailiesBtn.onclick = () => {
+    let c = 0;
+    document.querySelectorAll('li').forEach(li => {
+        const isD = li.dataset.isDaily === 'true'; const isC = li.closest('.column').dataset.key === 'daily';
+        if((isD || isC) && li.classList.contains('completed')) {
+            li.classList.remove('completed'); li.querySelector('input[type="checkbox"]').checked = false; c++;
+        }
+    });
+    if(c > 0) { save(); alert(`Reset ${c} tasks!`); } else { alert("No completed dailies."); }
+};
+
+function showTooltip(li,e){ if(!li.dataset.notes) return; tooltip.textContent=li.dataset.notes; tooltip.style.display='block'; moveTooltip(e); }
+function moveTooltip(e){const p=15; let l=e.clientX+p; if(l+tooltip.offsetWidth>window.innerWidth) l=e.clientX-tooltip.offsetWidth-p; let t=e.clientY+p; if(t+tooltip.offsetHeight>window.innerHeight) t=e.clientY-tooltip.offsetHeight-p; tooltip.style.left=l+'px'; tooltip.style.top=t+'px';}
+function hideTooltip(){tooltip.style.display='none';}
+
+function attachAddEvents(){
+  document.querySelectorAll('.column').forEach(col=>{
+    const input=col.querySelector('.add input'); const btn=col.querySelector('.add button'); const list=col.querySelector('ul');
+    btn.onclick=()=>{
+      if(!currentProfile||!input.value.trim()) return;
+      list.appendChild(createGoal(input.value.trim(), false, '', col.dataset.key === 'daily'));
+      input.value=''; save();
+    };
+    input.onkeypress=e=>{ if(e.key==='Enter'&&input.value.trim()) btn.click(); };
+    list.ondragover=e=>{ e.preventDefault(); const dragging=document.querySelector('.dragging'); const after=getDragAfterElement(list,e.clientY); if(after==null) list.appendChild(dragging); else list.insertBefore(dragging,after); };
+  });
+}
+function getDragAfterElement(container,y){
+  const draggable=[...container.querySelectorAll('li:not(.dragging)')];
+  return draggable.reduce((closest,child)=>{ const box=child.getBoundingClientRect(); const offset=y-box.top-box.height/2; if(offset<0&&offset>closest.offset) return {offset:offset,element:child}; return closest; },{offset:Number.NEGATIVE_INFINITY}).element;
+}
+</script>
+</body>
+</html>
